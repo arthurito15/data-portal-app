@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Data Portal</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f2f5f7;--sf:#fff;--ink:#10212b;--mute:#5b6b75;--line:#cfd9df;--acc:#0b7285;--accbg:#e3f3f6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1a21;--sf:#16262f;--ink:#e6eef2;--mute:#92a5b0;--line:#2a3d48;--acc:#4cc2d6;--accbg:#12323a}}
+:root[data-theme="dark"]{--bg:#0e1a21;--sf:#16262f;--ink:#e6eef2;--mute:#92a5b0;--line:#2a3d48;--acc:#4cc2d6;--accbg:#12323a}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:40px 20px 64px}
+h1{font-weight:800;font-size:clamp(30px,6vw,52px);line-height:1.05;margin:0 0 8px;letter-spacing:-.02em;max-width:14em}
+.sub{color:var(--mute);max-width:46em;margin:0 0 28px}
+#drop{display:block;border:2px dashed var(--acc);border-radius:14px;background:var(--accbg);padding:44px 20px;text-align:center;cursor:pointer}
+#drop.on{background:var(--sf)}
+#drop b{font-size:20px;display:block}
+#drop span{color:var(--mute)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#drop:focus-within{outline:3px solid var(--acc);outline-offset:3px}
+.row{display:flex;gap:12px;align-items:center;margin:14px 0 0;flex-wrap:wrap}
+button,select{font:inherit;color:var(--ink);background:var(--sf);border:1px solid var(--line);border-radius:8px;padding:8px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:3px solid var(--acc)}
+#msg{color:#c0392b;margin:12px 0 0}
+#out{margin-top:40px}
+h2{font-size:22px;margin:0 0 10px}
+#note{background:var(--sf);border-left:4px solid var(--acc);padding:16px 20px;border-radius:0 10px 10px 0;max-width:60em;margin:0 0 28px}
+#cols{list-style:none;padding:0;margin:0 0 32px;display:flex;flex-wrap:wrap;gap:8px}
+#cols li{background:var(--sf);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:14px;color:var(--mute)}
+#cols b{color:var(--ink);font-weight:600}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:20px}
+figure{margin:0;background:var(--sf);border:1px solid var(--line);border-radius:12px;padding:16px}
+figcaption{font-weight:600;margin-bottom:8px}
+.cv{height:260px;position:relative}
+figure p{margin:12px 0 0;color:var(--mute);font-size:15px}
+footer{margin-top:40px;color:var(--mute);font-size:14px}
+</style></head>
+<body><main>
+<h1>Upload a spreadsheet and read what it says</h1>
+<p class="sub">The portal reads your columns, picks the charts that fit the data, and writes a short analysis.</p>
+<label id="drop"><input id="file" type="file" accept=".xlsx,.xls,.csv,.db,.sqlite,.sqlite3"><b>Drop an Excel, CSV or SQLite file here</b><span>or click to choose a file</span></label>
+<div class="row"><button id="demo" type="button">Try sample sales data</button><select id="sheet" hidden aria-label="Sheet"></select></div>
+<p id="msg" role="alert"></p>
+<section id="out" hidden>
+<h2>Analyst note</h2><div id="note"></div>
+<h2>Columns detected</h2><ul id="cols"></ul>
+<h2>Charts</h2><div id="grid"></div>
+</section>
+<footer>Files are analysed in your browser and are not uploaded anywhere.</footer>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),PAL=['#0b7285','#d9822b','#5c7cfa','#40a06b','#c2477a','#8a6fd1'];
+let wb=null,DB=null,charts=[];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const isNum=v=>v!==''&&v!=null&&typeof v!=='boolean'&&!isNaN(+v)&&!(v instanceof Date);
+const isDate=v=>v instanceof Date||(typeof v==='string'&&/^\d{4}-\d{2}(-\d{2})?|^\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}/.test(v)&&!isNaN(Date.parse(v)));
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const fmt=x=>Math.abs(x)>=100?Math.round(x).toLocaleString('en'):(+x.toFixed(2)).toString();
+function err(t){$('#msg').textContent=t;if(t)$('#out').hidden=true}
+function load(f){if(!f)return;err('');if(/\.(db|sqlite3?)$/i.test(f.name))return loadDb(f);const r=new FileReader();r.onload=e=>{try{DB=null;wb=XLSX.read(e.target.result,{type:'array',cellDates:true});const s=$('#sheet');s.innerHTML=wb.SheetNames.map(n=>`<option>${esc(n)}</option>`).join('');s.hidden=wb.SheetNames.length<2;use(wb.SheetNames[0])}catch(x){err('This file could not be read. Use .xlsx, .xls or .csv.')}};r.readAsArrayBuffer(f)}
+function use(n){const rows=DB?DB[n]:XLSX.utils.sheet_to_json(wb.Sheets[n],{defval:'',raw:true});rows.length?analyze(rows):err('This sheet has no rows. Pick another sheet or file.')}
+async function loadDb(f){try{const fd=new FormData();fd.append('file',f);const r=await fetch('/api/sqlite',{method:'POST',body:fd});if(!r.ok)throw 0;DB=(await r.json()).tables;const k=Object.keys(DB);if(!k.length)return err('No tables found in this database.');const s=$('#sheet');s.innerHTML=k.map(n=>`<option>${esc(n)}</option>`).join('');s.hidden=k.length<2;use(k[0])}catch(x){err('The database could not be read. Check that it is a valid SQLite file.')}}
+async function aiInsight(cols,S,note){try{const r=await fetch('/api/insight',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({columns:cols,charts:S.map(s=>({title:s.title,type:s.type,insight:s.ins})),summary:note})});if(!r.ok)return;$('#note').textContent=(await r.json()).comment}catch(e){}}
+function group(rows,c,m){const g={};rows.forEach(r=>{if(isNum(r[m])&&r[c]!=='')g[r[c]]=(g[r[c]]||0)+ +r[m]});return Object.entries(g).sort((a,b)=>b[1]-a[1])}
+function count(rows,c){const g={};rows.forEach(r=>{if(r[c]!=='')g[r[c]]=(g[r[c]]||0)+1});return Object.entries(g).sort((a,b)=>b[1]-a[1])}
+function series(rows,d,m){const ds=rows.map(r=>+new Date(r[d])).filter(x=>!isNaN(x)),span=(Math.max(...ds)-Math.min(...ds))/864e5,f=span>90?x=>x.toISOString().slice(0,7):x=>x.toISOString().slice(0,10),g={};rows.forEach(r=>{const x=new Date(r[d]);if(isNaN(x)||!isNum(r[m]))return;const k=f(x);g[k]=(g[k]||0)+ +r[m]});return Object.entries(g).sort((a,b)=>a[0]<b[0]?-1:1)}
+function trend(m,ts){if(ts.length<4)return m+' has too few periods to read a trend.';const t=Math.max(1,Math.floor(ts.length/3)),a=avg(ts.slice(0,t).map(x=>x[1])),b=avg(ts.slice(-t).map(x=>x[1])),p=a?(b-a)/Math.abs(a)*100:0,pk=ts.reduce((x,y)=>y[1]>x[1]?y:x),flat=Math.abs(p)<3;return `${m} ${flat?'is flat':(p>0?'rises ':'falls ')+Math.abs(p).toFixed(0)+'%'} from the first to the last third of the period. Peak: ${pk[0]}.`}
+function corr(x,y){const mx=avg(x),my=avg(y);let a=0,b=0,c=0;x.forEach((v,i)=>{a+=(v-mx)*(y[i]-my);b+=(v-mx)**2;c+=(y[i]-my)**2});return b&&c?a/Math.sqrt(b*c):0}
+function analyze(rows){
+ const n=rows.length,cols=Object.keys(rows[0]).map(name=>{const v=rows.map(r=>r[name]).filter(x=>x!==''&&x!=null),u=new Set(v).size,k=v.length||1;let t='text';
+  if(v.filter(isDate).length/k>.9)t='date';else if(v.filter(isNum).length/k>.9)t=(/(^|[_\s])id$/i.test(name)&&u===v.length)?'id':'number';else if(u<=20&&u<n*.5)t='category';
+  return{name,t,miss:n-v.length}});
+ const H=s=>/revenue|sales|amount|total|price|cost|profit|qty|quantity/i.test(s)?1:0,
+  D=cols.filter(c=>c.t==='date'),N=cols.filter(c=>c.t==='number').sort((a,b)=>H(b.name)-H(a.name)),C=cols.filter(c=>c.t==='category'),S=[];
+ if(D[0])N.slice(0,2).forEach(m=>{const ts=series(rows,D[0].name,m.name);if(ts.length>1)S.push({title:`${m.name} over time`,type:'line',labels:ts.map(x=>x[0]),data:ts.map(x=>x[1]),ins:trend(m.name,ts)})});
+ C.slice(0,2).forEach((c,i)=>{const m=N[0];
+  if(m&&i===0){const g=group(rows,c.name,m.name),tot=g.reduce((s,x)=>s+x[1],0),t3=g.slice(0,3).reduce((s,x)=>s+x[1],0);if(g.length&&tot)S.push({title:`${m.name} by ${c.name}`,type:'bar',labels:g.slice(0,8).map(x=>x[0]),data:g.slice(0,8).map(x=>x[1]),ins:`${g[0][0]} leads with ${(g[0][1]/tot*100).toFixed(0)}% of total ${m.name}${g.length>3?'; the top 3 hold '+(t3/tot*100).toFixed(0)+'%':''}.`})}
+  else{const g=count(rows,c.name);S.push({title:`Share of rows by ${c.name}`,type:'doughnut',labels:g.slice(0,6).map(x=>x[0]),data:g.slice(0,6).map(x=>x[1]),ins:`${g[0][0]} is the most common ${c.name} (${(g[0][1]/n*100).toFixed(0)}% of rows).`})}});
+ if(N[0]){const v=rows.map(r=>r[N[0].name]).filter(isNum).map(Number).sort((a,b)=>a-b);if(v.length>5){const lo=v[0],hi=v[v.length-1],w=(hi-lo)/8||1,bins=Array(8).fill(0);v.forEach(x=>bins[Math.min(7,Math.floor((x-lo)/w))]++);const q=p=>v[Math.floor(p*(v.length-1))],iq=q(.75)-q(.25),out=v.filter(x=>x<q(.25)-1.5*iq||x>q(.75)+1.5*iq).length,md=q(.5),mn=avg(v);
+  S.push({title:`Distribution of ${N[0].name}`,type:'bar',labels:bins.map((_,i)=>fmt(lo+i*w)),data:bins,ins:`Mean ${fmt(mn)}, median ${fmt(md)}${mn>md*1.1?' (skewed by high values)':''}. ${out?out+' outlier'+(out>1?'s':'')+' detected.':'No outliers detected.'}`})}}
+ let best=null;const NN=N.slice(0,5);for(let i=0;i<NN.length;i++)for(let j=i+1;j<NN.length;j++){const p=rows.filter(r=>isNum(r[NN[i].name])&&isNum(r[NN[j].name]));if(p.length<5)continue;const r=corr(p.map(x=>+x[NN[i].name]),p.map(x=>+x[NN[j].name]));if(!best||Math.abs(r)>Math.abs(best.r))best={r,a:NN[i].name,b:NN[j].name,p}}
+ if(best&&Math.abs(best.r)>=.5)S.push({title:`${best.a} vs ${best.b}`,type:'scatter',data:best.p.slice(0,300).map(x=>({x:+x[best.a],y:+x[best.b]})),xt:best.a,yt:best.b,ins:`${best.a} and ${best.b} move ${best.r>0?'together':'in opposite directions'} (r = ${best.r.toFixed(2)}).`});
+ const miss=cols.filter(c=>c.miss),note=`${n.toLocaleString('en')} rows, ${cols.length} columns. `+(miss.length?'Missing values in '+miss.map(c=>`${c.name} (${c.miss})`).join(', ')+'. ':'No missing values. ')+S.slice(0,3).map(s=>s.ins).join(' ');
+ render(cols,S.slice(0,6),note)}
+function cfg(s){const pie=s.type==='doughnut',sc=s.type==='scatter',ln=s.type==='line';return{type:s.type,data:{labels:s.labels,datasets:[{label:s.title,data:s.data,backgroundColor:pie?PAL:sc?PAL[0]+'99':PAL[0],borderColor:PAL[0],borderWidth:ln?2:0,pointRadius:ln?0:3,tension:.25,categoryPercentage:1}]},options:{maintainAspectRatio:false,plugins:{legend:{display:pie}},scales:pie?{}:{x:{title:{display:!!s.xt,text:s.xt}},y:{title:{display:!!s.yt,text:s.yt}}}}}}
+function render(cols,S,note){charts.forEach(c=>c.destroy());charts=[];const cs=getComputedStyle(document.documentElement);
+ Chart.defaults.color=cs.getPropertyValue('--mute').trim();Chart.defaults.borderColor=cs.getPropertyValue('--line').trim();Chart.defaults.font.family='"Bricolage Grotesque",system-ui,sans-serif';
+ err('');$('#out').hidden=false;$('#note').textContent=note;aiInsight(cols,S,note);
+ $('#cols').innerHTML=cols.map(c=>`<li><b>${esc(c.name)}</b> ${c.t}${c.miss?', '+c.miss+' missing':''}</li>`).join('');
+ $('#grid').innerHTML=S.length?S.map((s,i)=>`<figure><figcaption>${esc(s.title)}</figcaption><div class="cv"><canvas id="c${i}"></canvas></div><p>${esc(s.ins)}</p></figure>`).join(''):'<p>No chartable columns found. Add a number, date or category column.</p>';
+ S.forEach((s,i)=>charts.push(new Chart($('#c'+i),cfg(s))));$('#out').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+function sample(){let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647,R=['North','South','East','West'],P=['Laptop','Phone','Tablet'],rows=[];
+ for(let m=0;m<24;m++)for(let k=0;k<10;k++){const u=Math.round(5+r()*20+m*.8+(m%12>9?10:0));rows.push({Date:`${2024+Math.floor(m/12)}-${String(m%12+1).padStart(2,'0')}-${String(k+1).padStart(2,'0')}`,Region:R[Math.floor(r()*4)],Product:P[Math.floor(r()*3)],Units:u,Revenue:Math.round(u*(80+r()*60)),Discount:Math.round(r()*20)})}
+ wb=null;DB=null;$('#sheet').hidden=true;analyze(rows)}
+$('#file').onchange=e=>load(e.target.files[0]);$('#demo').onclick=sample;$('#sheet').onchange=e=>use(e.target.value);
+const dz=$('#drop');dz.ondragover=e=>{e.preventDefault();dz.classList.add('on')};dz.ondragleave=()=>dz.classList.remove('on');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('on');load(e.dataTransfer.files[0])};
+</script></body></html>
